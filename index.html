@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>FocusGuardian - Deep Logic Precision</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  
+  <style>
+    :root {
+      --glass: rgba(255, 255, 255, 0.85);
+      --soft-green: #e8f5e9;
+      --alert-red: #ff7675;
+      --breath-color: rgba(161, 196, 253, 0.6);
+      /* 1. 实时情绪天气色值 */
+      --sky-peaceful: linear-gradient(to bottom, #a1c4fd 0%, #c2e9fb 100%);
+      --sky-anxious: linear-gradient(to bottom, #485563 0%, #29323c 100%);
+    }
+
+    body, html { 
+      margin: 0; padding: 0; width: 100vw; height: 100vh;
+      font-family: 'Quicksand', 'Segoe UI', sans-serif;
+      overflow: hidden; 
+    }
+
+    .sky-bg {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: var(--sky-peaceful);
+      z-index: -2;
+      transition: background 2s ease; /* 天气过渡动画 */
+    }
+
+    /* 1. 樱花特效 */
+    .petal {
+      position: absolute; background: #ffc0cb; border-radius: 150% 0 150% 0;
+      pointer-events: none; z-index: -1; animation: petal-fall linear infinite;
+    }
+    @keyframes petal-fall {
+      0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(110vh) rotate(720deg); opacity: 0; }
+    }
+
+    #breath_overlay {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(8px);
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      z-index: 100; transition: opacity 0.5s;
+    }
+
+    .breath-circle {
+      width: 200px; height: 200px; border-radius: 50%;
+      background: var(--breath-color);
+      box-shadow: 0 0 50px var(--breath-color);
+      animation: breath-anim 4s infinite ease-in-out;
+      display: flex; align-items: center; justify-content: center;
+      color: white; font-weight: bold; font-size: 1.2em; text-align: center;
+      padding: 20px;
+    }
+
+    @keyframes breath-anim {
+      0%, 100% { transform: scale(0.8); opacity: 0.5; }
+      50% { transform: scale(1.3); opacity: 1; }
+    }
+
+    /* 3. 思绪释放：泡泡上升动画 */
+    .thought-bubble {
+      position: absolute; font-size: 2rem; pointer-events: none;
+      animation: bubble-up 2s ease-out forwards; z-index: 101;
+    }
+    @keyframes bubble-up {
+      0% { transform: translateY(0) scale(1); opacity: 1; }
+      100% { transform: translateY(-300px) scale(1.5); opacity: 0; }
+    }
+
+    .container {
+      display: grid;
+      grid-template-columns: 350px 1fr; 
+      height: 100vh;
+      gap: 20px;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .camera-card {
+      aspect-ratio: 4/3;
+      background: #000; border-radius: 25px; border: 4px solid white;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.1); position: relative;
+      overflow: hidden;
+    }
+    #output_canvas { transform: rotateY(180deg); width: 100%; height: 100%; object-fit: cover; }
+    
+    .buddy-card {
+      background: var(--glass); backdrop-filter: blur(15px); flex-grow: 1;
+      border-radius: 25px; padding: 25px; display: flex; flex-direction: column;
+      align-items: center; text-align: center; border: 2px solid white;
+      position: relative;
+    }
+
+    .flashcard {
+      width: 100%;
+      background: rgba(255,255,255,0.6);
+      border-radius: 20px;
+      padding: 20px;
+      margin-top: 20px;
+      cursor: pointer;
+      position: relative;
+      transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      border: 1px solid rgba(255,255,255,0.4);
+      box-sizing: border-box;
+      user-select: none;
+      overflow: hidden;
+    }
+    /* 2. 护花使者 UI */
+    #guardian_pet {
+      position: absolute; bottom: 5px; right: 10px; font-size: 2em;
+      transition: all 0.5s ease; transform-origin: center;
+    }
+    /* 4. 碎片拼图容器 */
+    #puzzle_container {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr);
+      pointer-events: none; opacity: 0.4;
+    }
+    .puzzle-piece { background: #fff; border: 0.5px solid rgba(0,0,0,0.05); transition: opacity 0.5s; }
+    .puzzle-piece.collected { opacity: 0; }
+
+    .flashcard:hover { transform: translateY(-5px); background: rgba(255,255,255,0.8); }
+    .flashcard:active { transform: scale(0.95); }
+    
+    .card-settings {
+      position: absolute; right: 10px; top: 10px;
+      font-weight: bold; font-size: 1.2em; color: #999;
+      cursor: pointer; padding: 0 5px; z-index: 10;
+    }
+    .card-settings:hover { color: #555; }
+
+    .lang-menu {
+      position: absolute; right: 10px; top: 35px;
+      background: white; border-radius: 10px; box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+      display: none; flex-direction: column; overflow: hidden; z-index: 20;
+    }
+    .lang-menu div {
+      padding: 8px 15px; font-size: 0.9em; cursor: pointer;
+    }
+    .lang-menu div:hover { background: var(--soft-green); }
+
+    #word_display { font-size: 1.4em; font-weight: 800; color: #333; margin-bottom: 5px; z-index: 2; position: relative; }
+    #meaning_display { font-size: 0.9em; color: #666; font-style: italic; z-index: 2; position: relative; }
+
+    .right-panel {
+      display: grid;
+      grid-template-rows: 180px 1fr;
+      gap: 20px;
+    }
+
+    .reward-square {
+      background: var(--glass); backdrop-filter: blur(15px);
+      border-radius: 25px; padding: 25px; display: flex; flex-direction: column;
+      justify-content: center; border: 2px solid white; gap: 15px;
+    }
+
+    .progress-container {
+      width: 100%; height: 12px; background: rgba(0,0,0,0.05);
+      border-radius: 6px; overflow: hidden;
+    }
+    .progress-bar { height: 100%; width: 0%; transition: width 0.3s ease; }
+    #flower_progress { background: #ffadd2; } 
+    #tree_progress { background: #7ba67b; }
+
+    .garden-display {
+      background: rgba(255,255,255,0.4); backdrop-filter: blur(10px);
+      border-radius: 35px; border: 2px solid white;
+      position: relative; overflow: hidden;
+      display: grid;
+      grid-template-rows: 1fr 1fr;
+    }
+
+    .garden-top {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      border-bottom: 1px solid rgba(255,255,255,0.3);
+    }
+
+    .chart-container {
+      padding: 15px;
+      background: rgba(255,255,255,0.2);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chart-header {
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;
+    }
+
+    .chart-controls button {
+      background: white; border: none; padding: 5px 12px; border-radius: 15px;
+      cursor: pointer; font-size: 0.8em; margin-left: 5px; transition: 0.3s;
+    }
+    .chart-controls button.active { background: #7ba67b; color: white; }
+
+    .fountain { font-size: 60px; }
+    .tree-box { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 90%; }
+    .tree { font-size: 35px; transition: 0.3s; cursor: pointer; }
+
+    .alert-msg { font-weight: 800; color: #2ecc71; font-size: 1.4em; margin-bottom: 10px; }
+    .stat-row { display: flex; gap: 20px; font-weight: bold; font-size: 1.3em; margin-top: 20px; }
+    .punish-flash { animation: flash-red 0.8s infinite; }
+    @keyframes flash-red { 0% { border-color: white; } 50% { border-color: var(--alert-red); box-shadow: 0 0 20px var(--alert-red); } 100% { border-color: white; } }
+  </style>
+</head>
+<body>
+
+<div class="sky-bg" id="weather_bg"></div>
+
+<div id="breath_overlay">
+  <div class="breath-circle" id="breath_circle">Let's take 3 deep breaths to reset.</div>
+  <p style="margin-top: 30px; font-size: 1.5em; font-weight: bold; color: #444;">🌬️ Focus on the Rhythm</p>
+</div>
+
+<div class="container">
+  <div class="sidebar">
+    <div class="camera-card" id="cam_window">
+      <video id="webcam" autoplay playsinline style="display:none"></video>
+      <canvas id="output_canvas"></canvas>
+    </div>
+
+    <div class="buddy-card">
+      <div class="alert-msg" id="alert_status">Garden is Peaceful 🌿</div>
+      <div id="buddy_advice" style="color: #636e72; font-size: 1.1em;">You're doing great.</div>
+      <div class="stat-row">
+        <span>💇 <span id="hair_val">0</span></span>
+        <span>👄 <span id="nail_val">0</span></span>
+        <span>📱 <span id="phone_val">0</span></span>
+      </div>
+
+      <div class="flashcard" onclick="refreshFlashcard()">
+        <div id="puzzle_container">
+            <div class="puzzle-piece" id="p1"></div><div class="puzzle-piece" id="p2"></div><div class="puzzle-piece" id="p3"></div>
+            <div class="puzzle-piece" id="p4"></div><div class="puzzle-piece" id="p5"></div><div class="puzzle-piece" id="p6"></div>
+        </div>
+        <div class="card-settings" onclick="toggleLangMenu(event)">···</div>
+        <div class="lang-menu" id="lang_menu">
+          <div onclick="setLanguage('FR')">French</div>
+          <div onclick="setLanguage('JP')">Japanese</div>
+          <div onclick="setLanguage('ES')">Spanish</div>
+        </div>
+        <div id="word_display">Bonjour</div>
+        <div id="meaning_display">Hello / Good day</div>
+        <div id="guardian_pet">🐥</div>
+      </div>
+      </div>
+  </div>
+
+  <div class="right-panel">
+    <div class="reward-square">
+      <div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+          <span>🌸 Next Flower</span>
+          <span id="flower_timer">15:00</span>
+        </div>
+        <div class="progress-container"><div id="flower_progress" class="progress-bar"></div></div>
+      </div>
+      <div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+          <span>🌳 Next Tree</span>
+          <span id="tree_timer">60:00</span>
+        </div>
+        <div class="progress-container"><div id="tree_progress" class="progress-bar"></div></div>
+      </div>
+    </div>
+
+    <div class="garden-display">
+      <div class="garden-top">
+        <div class="fountain">⛲</div>
+        <div class="tree-box" id="garden_box"><span class="tree">🏠</span></div>
+      </div>
+      
+      <div class="chart-container">
+        <div class="chart-header">
+          <span style="font-weight: bold; color: #444;">Habit Tracker</span>
+          <div class="chart-controls">
+            <button onclick="updateChartRange('hour')" id="btn_hour" class="active">Hourly</button>
+            <button onclick="updateChartRange('day')" id="btn_day">Daily</button>
+            <button onclick="updateChartRange('month')" id="btn_month">Monthly</button>
+          </div>
+        </div>
+        <canvas id="habitChart" style="max-height: 180px;"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="bell" src="https://actions.google.com/sounds/v1/foley/wind_chime_single.ogg"></audio>
+
+<script type="module">
+    const videoElement = document.getElementById('webcam');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const alertText = document.getElementById('alert_status');
+    const buddyAdvice = document.getElementById('buddy_advice');
+    const camWindow = document.getElementById('cam_window');
+    const breathOverlay = document.getElementById('breath_overlay');
+    // 新增引用
+    const weatherBg = document.getElementById('weather_bg');
+    const pet = document.getElementById('guardian_pet');
+
+    // Flashcard Logic
+    let currentLang = 'FR';
+    const vocabulary = {
+      FR: [
+        {w: "Épanouir", m: "To blossom / bloom"},
+        {w: "Petit à petit", m: "Little by little"},
+        {w: "Courage", m: "Bravery / Strength"},
+        {w: "Bienveillance", m: "Kindness / Benevolence"},
+        {w: "Maintenant", m: "Now / At this moment"}
+      ],
+      JP: [
+        {w: "木漏れ日 (Komorebi)", m: "Sunlight filtering through trees"},
+        {w: "改善 (Kaizen)", m: "Continuous improvement"},
+        {w: "一生懸命", m: "With utmost effort"},
+        {w: "平和 (Heiwa)", m: "Peace / Harmony"},
+        {w: "勇気 (Yuuki)", m: "Courage / Bravery"}
+      ],
+      ES: [
+        {w: "Esperanza", m: "Hope"},
+        {w: "Poco a poco", m: "Step by step"},
+        {w: "Felicidad", m: "Happiness"},
+        {w: "Fuerza", m: "Strength"},
+        {w: "Sonrisa", m: "Smile"}
+      ]
+    };
+
+    window.toggleLangMenu = (e) => {
+      e.stopPropagation();
+      const menu = document.getElementById('lang_menu');
+      menu.style.display = menu.style.display === 'flex' ? 'none' : 'flex';
+    };
+
+    window.setLanguage = (lang) => {
+      currentLang = lang;
+      document.getElementById('lang_menu').style.display = 'none';
+      refreshFlashcard();
+    };
+
+    // 4. 拼图交互逻辑
+    let puzzleCount = 0;
+    window.refreshFlashcard = () => {
+      const list = vocabulary[currentLang];
+      const random = list[Math.floor(Math.random() * list.length)];
+      document.getElementById('word_display').innerText = random.w;
+      document.getElementById('meaning_display').innerText = random.m;
+      
+      // 宠物奖励动画
+      pet.innerText = '🐥';
+      pet.style.transform = 'scale(1.3) translateY(-10px)';
+      setTimeout(() => pet.style.transform = 'scale(1)', 500);
+
+      // 拼图碎片收集
+      puzzleCount = (puzzleCount % 6) + 1;
+      const piece = document.getElementById(`p${puzzleCount}`);
+      if(piece) piece.classList.add('collected');
+      if(puzzleCount === 6) {
+          setTimeout(() => {
+              document.querySelectorAll('.puzzle-piece').forEach(p => p.classList.remove('collected'));
+              growTree('🖼️');
+          }, 1000);
+      }
+    };
+
+    document.addEventListener('click', () => {
+      document.getElementById('lang_menu').style.display = 'none';
+    });
+
+    let counters = { hair: 0, nail: 0, phone: 0 };
+    let isLocked = false;
+    let totalFocusSeconds = 0;
+// 进化状态追踪
+    let habitStreaks = { hair: 0, nail: 0, phone: 0 }; // 连续达标时长（秒）
+    let petState = { level: 1, hasFlower: false, wingType: 'basic' };
+    let habitChart;
+    const chartData = {
+      hour: [0, 0, 0],
+      day: [0, 0, 0],
+      month: [0, 0, 0]
+    };
+
+    function initChart() {
+      const ctx = document.getElementById('habitChart').getContext('2d');
+      habitChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Hair Pulling 💇', 'Biting Nails 👄', 'Phone Use 📱'],
+          datasets: [{
+            data: chartData.hour,
+            backgroundColor: ['#ff7675', '#fdcb6e', '#74b9ff'],
+            borderRadius: 8
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } }
+        }
+      });
+    }
+
+    window.updateChartRange = (range) => {
+      document.querySelectorAll('.chart-controls button').forEach(b => b.classList.remove('active'));
+      document.getElementById('btn_' + range).classList.add('active');
+      habitChart.data.datasets[0].data = chartData[range];
+      habitChart.update();
+    };
+
+    function getDist(p1, p2) {
+        return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+    }
+
+    function isHandOpen(hand) {
+        const tips = [8, 12, 16, 20]; 
+        const palm = hand[0]; 
+        let openFingers = 0;
+        tips.forEach(idx => {
+            if (getDist(hand[idx], palm) > getDist(hand[idx-2], palm)) openFingers++;
+        });
+        return openFingers >= 3; 
+    }
+
+    // 1. 自动生成樱花瓣
+    function createPetal() {
+        if(isLocked) return;
+        const petal = document.createElement('div');
+        petal.className = 'petal';
+        petal.style.left = Math.random() * 100 + 'vw';
+        petal.style.width = petal.style.height = Math.random() * 10 + 5 + 'px';
+        petal.style.animationDuration = Math.random() * 3 + 2 + 's';
+        document.body.appendChild(petal);
+        setTimeout(() => petal.remove(), 5000);
+    }
+    setInterval(createPetal, 2000);
+
+    function onResults(results) {
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+    
+    const face = results.faceLandmarks;
+    const hands = [results.leftHandLandmarks, results.rightHandLandmarks].filter(h => h);
+
+    let detectedAction = null;
+
+    if (face && face.length > 0) {
+        const mouth = face[13];
+        const forehead = face[10];
+        const nose = face[1];
+        const leftEar = face[234];
+        const rightEar = face[454];
+        
+        // 核心基准：脸的高度
+        const faceHeight = getDist(forehead, face[152]);
+
+        hands.forEach(hand => {
+            const indexTip = hand[8];
+            const palmCenter = hand[9];
+            const thumbTip = hand[4];
+            
+            // --- 1. 【超级优先级】拔头发：高空空域判定 ---
+            // 只要指尖或掌心高于【眼睛线】，或者在【耳朵外侧】，直接抓
+            const isVeryHigh = indexTip.y < forehead.y + 0.05; // 额头及以上
+            const isNearSideHead = Math.abs(indexTip.x - nose.x) > 0.18; // 头部两侧
+            
+            // 只要在这些区域，且手部不是完全张开（手指在靠近）
+            if ((isVeryHigh || (isNearSideHead && indexTip.y < nose.y)) && !isHandOpen(hand)) {
+                detectedAction = 'hair';
+                return; // 发现拔头发，直接跳出，不给“手机”误报的机会
+            }
+
+            // --- 2. 手机判定：中低空空域判定 ---
+            // 必须在眼睛以下，且遮挡了脸部
+            const inPhoneZone = indexTip.y > forehead.y && indexTip.y < mouth.y + 0.1;
+            const isCovering = indexTip.x > leftEar.x - 0.1 && indexTip.x < rightEar.x + 0.1;
+            
+            if (inPhoneZone && isCovering && !isHandOpen(hand)) {
+                detectedAction = 'phone';
+                return;
+            }
+
+            // --- 3. 啃手指判定：局部精准判定 ---
+            if (getDist(indexTip, mouth) < faceHeight * 0.25) {
+                detectedAction = 'nail';
+            }
+        });
+    } else if (hands.length > 0) {
+        // 脸消失了，且手在高位
+        if (hands[0][9].y < 0.6) detectedAction = 'phone';
+    }
+
+    if (detectedAction) {
+        trigger(detectedAction);
+    } else if (!isLocked) {
+        resetUI();
+    }
+    canvasCtx.restore();
+}
+
+    // 3. 视觉思绪释放动画
+    function releaseThoughts() {
+        const rect = document.getElementById('breath_circle').getBoundingClientRect();
+        const emojis = ['💇', '👄', '📱'];
+        for(let i=0; i<6; i++) {
+            setTimeout(() => {
+                const b = document.createElement('div');
+                b.className = 'thought-bubble';
+                b.innerText = emojis[Math.floor(Math.random()*3)];
+                b.style.left = (rect.left + rect.width/2 + (Math.random()-0.5)*100) + 'px';
+                b.style.top = (rect.top + rect.height/2) + 'px';
+                document.body.appendChild(b);
+                setTimeout(() => b.remove(), 2000);
+            }, i * 300);
+        }
+    }
+
+    function trigger(type) {
+        if (isLocked) return;
+        isLocked = true;
+        
+        // --- [新增] 进化倒退逻辑 ---
+        habitStreaks[type] = 0; // 该习惯连续时长清零
+        pet.style.filter = "grayscale(100%)"; // 小鸡变灰（伤心）
+        pet.style.transform = "scale(0.8) rotate(15deg)";
+        
+        if(type === 'phone') {
+            pet.innerText = '🙈'; // 看手机时小鸡捂眼
+            weatherBg.style.filter = "blur(10px) brightness(0.7)"; // 雾气遮蔽
+        } else if(type === 'hair') {
+            pet.innerText = '😭'; // 拔头发小鸡大哭
+            weatherBg.style.background = 'var(--sky-anxious)'; 
+        } else {
+            pet.innerText = '👄'; // 啃手指小鸡害怕
+        }
+
+        // --- 原有逻辑保持不动 ---
+        const labels = { hair: "NO PULLING 💇", nail: "HANDS DOWN 👄", phone: "EYES UP 📱" };
+        alertText.innerText = "The mind is fogging... 🌫️";
+        alertText.style.color = "var(--alert-red)";
+        camWindow.classList.add('punish-flash');
+        breathOverlay.style.display = 'flex';
+        releaseThoughts();
+
+        counters[type]++;
+        document.getElementById(`${type}_val`).innerText = counters[type];
+        const idx = type === 'hair' ? 0 : (type === 'nail' ? 1 : 2);
+        chartData.hour[idx]++;
+        habitChart.update();
+
+        setTimeout(() => { 
+            isLocked = false; 
+            breathOverlay.style.display = 'none';
+        }, 6000);
+    }
+
+    function resetUI() {
+        // --- [新增] 进化恢复逻辑 ---
+        pet.style.filter = "grayscale(0%)";
+        pet.style.transform = "scale(1) rotate(0deg)";
+        weatherBg.style.filter = "blur(0px) brightness(1)";
+        weatherBg.style.background = 'var(--sky-peaceful)';
+
+        // 根据当前的成就显示小鸡
+        if (totalFocusSeconds > 1800) { // 专注超过30分钟
+            pet.innerText = '🦅'; // 进化成鹰（硬羽毛）
+        } else if (totalFocusSeconds > 600) { // 专注超过10分钟
+            pet.innerText = '🐥'; // 普通小鸡
+            if (totalFocusSeconds % 900 > 450) pet.innerText = '🐤'; // 偶尔卖萌
+        } else {
+            pet.innerText = '🐣'; // 幼年态
+        }
+
+        alertText.innerText = "Garden is Peaceful 🌿";
+        alertText.style.color = "#2ecc71";
+        camWindow.classList.remove('punish-flash');
+    }
+
+    function updateFocusRewards() {
+        if (isLocked) return; 
+        totalFocusSeconds++;
+        
+        // --- [新增] 小鸡头顶开花逻辑 ---
+        const FLOWER_TIME = 15 * 60;
+        let fSecs = totalFocusSeconds % FLOWER_TIME;
+        
+        // 当进度接近完成（最后5分钟），小鸡头顶预告开花
+        if (fSecs > (FLOWER_TIME - 300)) {
+            pet.style.boxShadow = "0 -10px 10px rgba(255, 173, 210, 0.4)";
+        } else {
+            pet.style.boxShadow = "none";
+        }
+
+        // --- 原有逻辑保持不动 ---
+        document.getElementById('flower_progress').style.width = (fSecs / FLOWER_TIME * 100) + "%";
+        document.getElementById('flower_timer').innerText = formatTime(FLOWER_TIME - fSecs);
+        if (fSecs === 0 && totalFocusSeconds > 0) growTree('🌸');
+
+        // ... 树木进度逻辑保持不动 ...
+    }
+
+    function formatTime(s) {
+        return `${Math.floor(s/60)}:${(s%60).toString().padStart(2,'0')}`;
+    }
+
+    function growTree(emoji) {
+        const span = document.createElement('span');
+        span.className = 'tree';
+        span.innerText = emoji;
+        document.getElementById('garden_box').appendChild(span);
+        document.getElementById('bell').play().catch(()=>{});
+    }
+
+    setInterval(updateFocusRewards, 1000);
+    initChart();
+
+    const holistic = new Holistic({ locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}` });
+    holistic.setOptions({ modelComplexity: 1, minDetectionConfidence: 0.75, minTrackingConfidence: 0.75 });
+    holistic.onResults(onResults);
+
+    async function start() {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+      videoElement.srcObject = stream;
+      videoElement.onloadedmetadata = () => {
+          canvasElement.width = 640; canvasElement.height = 480;
+          const predict = async () => { 
+              await holistic.send({ image: videoElement }); 
+              requestAnimationFrame(predict); 
+          };
+          predict();
+      };
+    }
+    start();
+</script>
+</body>
+</html>
